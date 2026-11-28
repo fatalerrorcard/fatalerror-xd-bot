@@ -164,3 +164,84 @@ async def auto_ban_advertising(message: types.Message):
         )
     except Exception:  # noqa: BLE001
         pass
+
+
+def matches_wordfilter(text: str, filter_: dict) -> str | None:
+    """Возвращает первое слово фильтра, найденное в тексте (по подстроке), или None."""
+    if not text or not filter_.get("words"):
+        return None
+    low = text.lower()
+    for w in filter_["words"]:
+        if w and w in low:
+            return w
+    return None
+
+
+@router.message()
+async def word_filter_check(message: types.Message):
+    """Фильтр слов: если слово в тексте — удалить/варн/мут/бан по настройке чата."""
+    chat = message.chat
+    if chat.type not in ("group", "supergroup"):
+        return
+    user = message.from_user
+    if not user or user.is_bot:
+        return
+    text = (message.text or message.caption or "").strip()
+    if not text:
+        return
+    data = settings.wordfilter(chat.id)
+    if not data["words"]:
+        return
+    word = matches_wordfilter(text, data)
+    if not word:
+        return
+
+    # Админов и создателей не трогаем
+    try:
+        member = await message.bot.get_chat_member(chat.id, user.id)
+        if member.status in ("administrator", "creator"):
+            return
+    except Exception:  # noqa: BLE001
+        pass
+
+    details = f"{user.full_name or '?'}"
+    if user.username:
+        details += f" (@{user.username})"
+    details += f" [id:{user.id}] · слово: «{word}»"
+
+    action = data["action"]
+    if action == "ban":
+        try:
+            await ban_user(message.bot, chat.id, user.id)
+            await message.answer(f"Система: запрещённое слово. {details} забанен.")
+        except Exception as e:  # noqa: BLE001
+            await message.answer(f"Не удалось забанить: {e}")
+    elif action == "mute":
+        try:
+            await mute_user(message.bot, chat.id, user.id, 60)
+            await message.answer(f"Система: запрещённое слово. {details} в муте 60 мин.")
+        except Exception as e:  # noqa: BLE001
+            await message.answer(f"Не удалось замутить: {e}")
+    elif action == "warn":
+        try:
+            warns.add_warn(chat.id, user.id, 3600, user.full_name or str(user.id))
+            await message.answer(f"Система: предупреждение за слово. {details}")
+        except Exception as e:  # noqa: BLE001
+            await message.answer(f"Не удалось выдать варн: {e}")
+    else:  # delete
+        try:
+            await message.delete()
+        except Exception as e:  # noqa: BLE001
+            await message.answer(f"Не удалось удалить: {e}")
+
+    try:
+        import actionlog
+
+        await actionlog.log_action(
+            message.bot,
+            chat.id,
+            f"ФИЛЬТР ({action.upper()})",
+            details,
+        )
+    except Exception:  # noqa: BLE001
+        pass
