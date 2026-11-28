@@ -1897,6 +1897,9 @@ BOT_COMMANDS = [
 async def main():
     # Счётчик сообщений работает до хендлеров
     dp.message.outer_middleware(stats.StatsMiddleware())
+    # Фильтр слов тоже работает до выбора хендлера (иначе его
+    # перехватывает catch-all ru_command, и фильтр не срабатывает)
+    dp.message.outer_middleware(antispam.WordFilterMiddleware())
 
     dp.include_router(stats.router)
     dp.include_router(actions.router)
