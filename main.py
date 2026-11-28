@@ -283,6 +283,20 @@ def help_text() -> str:
         "  автобан вкл / автобан выкл — защита от рекламных ссылок\n"
         "  (банит автоматически; по умолчанию выключено, включите в чате)\n"
         "\n"
+        "ФИЛЬТР СЛОВ (младший админ):\n"
+        "  фильтр — состояние и команды\n"
+        "  фильтр добавить <слово> — запретить слово\n"
+        "  фильтр удалить <слово> — разрешить обратно\n"
+        "  фильтр список — показать слова\n"
+        "  фильтр действие <удалять|варн|мут|бан> — что делать при совпадении\n"
+        "      (совпадение по подстроке; админов не трогает)\n"
+        "\n"
+        "КАСТОМНЫЕ КОМАНДЫ (младший админ):\n"
+        "  команда добавить <имя> <ответ> — бот отвечает, когда пишут <имя>\n"
+        "  команда удалить <имя> — удалить\n"
+        "  команда список — показать все\n"
+        "      примеры: «правила_чата», «фак»\n"
+        "\n"
         "ЖАЛОБЫ:\n"
         "  жалоба (ответом) — карточка с кнопками для админов\n"
         "  жалоба спам — жалоба с причиной\n"
@@ -925,6 +939,183 @@ async def cmd_adban(message: Message):
         await message.reply("Автобан за рекламу выключен.")
         return
     await message.reply("Формат: /adban on или /adban off")
+
+
+# ---------- Фильтр слов ----------
+
+_WORD_ACTION_NAMES = {
+    "delete": "удалять",
+    "warn": "варн",
+    "mute": "мут 60 мин",
+    "ban": "бан",
+}
+
+
+@router.message(Command("wordfilter"))
+async def cmd_wordfilter(message: Message):
+    if not await _require(message, "assign_moderator"):
+        return
+    text = (message.text or "").strip()
+    # Убираем возможный префикс команды
+    low = text.lower()
+    for prefix in ("/wordfilter", "фильтр слов", "фильтр"):
+        if low.startswith(prefix):
+            text = text[len(prefix):].strip()
+            break
+    parts = text.split()
+    if not parts:
+        cur = settings.wordfilter(message.chat.id)
+        action = _WORD_ACTION_NAMES.get(cur["action"], cur["action"])
+        return await message.reply(
+            f"Фильтр слов: {len(cur['words'])} слов, действие: {action}.\n"
+            "Команды:\n"
+            "  фильтр добавить <слово> — добавить слово\n"
+            "  фильтр удалить <слово> — убрать слово\n"
+            "  фильтр список — показать слова\n"
+            "  фильтр действие <удалять|варн|мут|бан> — что делать при совпадении\n"
+            "  (совпадение по подстроке, бот должен быть админом)\n"
+            "Выключить фильтр: фильтр выкл"
+        )
+
+    sub = parts[0].lower()
+    if sub in ("add", "добавить", "+"):
+        words = parts[1:]
+        if not words:
+            return await message.reply("Укажите слово: фильтр добавить <слово>")
+        added = settings.wordfilter_add_words(message.chat.id, words)
+        if added:
+            await message.reply(f"Добавлено в фильтр: {', '.join(added)}.")
+            await _log(
+                message, "ФИЛЬТР",
+                f"добавлены слова: {', '.join(added)} · {actionlog.actor(message.from_user)}",
+            )
+        else:
+            await message.reply("Эти слова уже в фильтре.")
+        return
+    if sub in ("del", "remove", "удалить", "-"):
+        if len(parts) < 2:
+            return await message.reply("Укажите слово: фильтр удалить <слово>")
+        removed = settings.wordfilter_remove_word(message.chat.id, parts[1])
+        if removed:
+            await message.reply(f"Слово «{parts[1]}» убрано из фильтра.")
+            await _log(
+                message, "ФИЛЬТР",
+                f"удалено слово: {parts[1]} · {actionlog.actor(message.from_user)}",
+            )
+        else:
+            await message.reply("Такого слова в фильтре нет.")
+        return
+    if sub in ("list", "список"):
+        cur = settings.wordfilter(message.chat.id)
+        if not cur["words"]:
+            return await message.reply("Фильтр пуст. Добавьте слова: фильтр добавить <слово>")
+        action = _WORD_ACTION_NAMES.get(cur["action"], cur["action"])
+        return await message.reply(
+            f"Слова в фильтре ({len(cur['words'])}):\n"
+            + "\n".join(f"• {w}" for w in cur["words"])
+            + f"\nДействие: {action}"
+        )
+    if sub in ("action", "действие"):
+        if len(parts) < 2:
+            return await message.reply(
+                "Укажите действие: фильтр действие <удалять|варн|мут|бан>"
+            )
+        act_raw = parts[1].lower()
+        alias = {
+            "удалять": "delete", "удалить": "delete", "delete": "delete",
+            "варн": "warn", "warn": "warn",
+            "мут": "mute", "mute": "mute",
+            "бан": "ban", "ban": "ban",
+        }
+        act = alias.get(act_raw)
+        if not act or not settings.wordfilter_set_action(message.chat.id, act):
+            return await message.reply(
+                "Неизвестное действие. Доступно: удалять, варн, мут, бан"
+            )
+        return await message.reply(
+            f"Действие фильтра: {_WORD_ACTION_NAMES[act]}."
+        )
+    if sub in ("off", "выкл", "выключить", "delete_all"):
+        # Выключить фильтр — очистить список
+        cur = settings.wordfilter(message.chat.id)
+        if cur["words"]:
+            settings.set_value("wordfilter", message.chat.id, {"words": [], "action": cur["action"]})
+        return await message.reply("Фильтр выключен (список слов очищен).")
+    await message.reply(
+        "Фильтр слов: используйте «фильтр добавить <слово>», «фильтр удалить <слово>», «фильтр список», «фильтр действие <удалять|варн|мут|бан>»"
+    )
+
+
+# ---------- Кастомные команды ----------
+
+
+@router.message(Command("ccmd"))
+async def cmd_ccmd(message: Message):
+    if not await _require(message, "assign_moderator"):
+        return
+    text = (message.text or "").strip()
+    low = text.lower()
+    for prefix in ("/ccmd", "команда", "кастомная команда"):
+        if low.startswith(prefix):
+            text = text[len(prefix):].strip()
+            break
+    parts = text.split(maxsplit=1)
+    if not parts:
+        cmds = settings.custom_commands_format(message.chat.id)
+        if not cmds:
+            return await message.reply(
+                "Кастомные команды: пока пусто.\n"
+                "  команда добавить <имя> <ответ> — создать команду\n"
+                "  команда удалить <имя> — удалить\n"
+                "  команда список — показать все"
+            )
+        lines = "\n".join(f"• {name} — {text[:40]}" for name, text in cmds.items())
+        return await message.reply(f"Кастомные команды чата:\n{lines}")
+
+    sub = parts[0].lower()
+    if sub in ("add", "добавить", "новую", "create", "+"):
+        rest = parts[1] if len(parts) > 1 else ""
+        name, _, body = rest.partition(" ")
+        name = name.strip()
+        if not name or not body.strip():
+            return await message.reply(
+                "Формат: команда добавить <имя> <ответ>"
+            )
+        saved = settings.custom_command_set(message.chat.id, name, body)
+        await message.reply(
+            f"Команда «{saved}» сохранена. Отвечает: {body.strip()[:80]}"
+        )
+        await _log(
+            message, "КОМАНДА",
+            f"создана «{saved}» · {actionlog.actor(message.from_user)}",
+        )
+        return
+    if sub in ("del", "delete", "remove", "удалить", "-"):
+        name = parts[1].strip() if len(parts) > 1 else ""
+        if not name:
+            return await message.reply("Укажите имя: команда удалить <имя>")
+        if settings.custom_command_del(message.chat.id, name):
+            await message.reply(f"Команда «{name}» удалена.")
+            await _log(
+                message, "КОМАНДА",
+                f"удалена «{name}» · {actionlog.actor(message.from_user)}",
+            )
+        else:
+            await message.reply(f"Команды «{name}» нет.")
+        return
+    if sub in ("list", "список", "ls"):
+        cmds = settings.custom_commands_format(message.chat.id)
+        if not cmds:
+            return await message.reply("Кастомные команды: пока пусто.")
+        lines = "\n".join(f"• {name} — {text[:40]}" for name, text in cmds.items())
+        return await message.reply(f"Кастомные команды чата ({len(cmds)}):\n{lines}")
+    await message.reply(
+        "Кастомные команды:\n"
+        "  команда добавить <имя> <ответ>\n"
+        "  команда удалить <имя>\n"
+        "  команда список\n"
+        "Участник пишет слово без слэша (например «правила_чата») — бот отвечает текстом."
+    )
 
 
 # ---------- Репутация ----------
@@ -1606,6 +1797,24 @@ _RU_COMMANDS: list[tuple[re.Pattern[str], object]] = [
         re.compile(r"^(автобан|адбан)(\s+(вкл|выкл|on|off|включить|выключить|да|нет|1|0))?$", re.I),
         cmd_adban,
     ),
+    (
+        re.compile(
+            r"^(фильтр слов|фильтр|wordfilter)"
+            r"(\s+(добавить|add|\+|удалить|del|remove|-|список|list|действие|action|выкл|off))?"
+            r"(\s+.+)?$",
+            re.I,
+        ),
+        cmd_wordfilter,
+    ),
+    (
+        re.compile(
+            r"^(кастомная команда|кастомные команды|команда|ccmd)"
+            r"(\s+(добавить|add|новую|create|\+|удалить|del|delete|remove|-|список|list|ls))?"
+            r"(\s+.+)?$",
+            re.I,
+        ),
+        cmd_ccmd,
+    ),
     (re.compile(r"^(чаты|мои чаты|список чатов|chats)$", re.I), cmd_chats),
     (
         re.compile(r"^(выкинь из чата|выгнать бота|выход из чата|kickchat)(\s+.+)?$", re.I),
@@ -1622,7 +1831,16 @@ _RU_COMMANDS: list[tuple[re.Pattern[str], object]] = [
 @router.message(F.text)
 async def ru_command(message: Message):
     text = (message.text or "").strip()
-    if not text or text.startswith("/"):
+    if not text:
+        return
+    # Кастомные команды чата: слово без слэша (или с / или !) → заданный ботом текст.
+    # Должны работать и в личке (по правилам), и в группах.
+    bare = text[1:].strip() if text[0] in ("/", "!") else text
+    custom = settings.custom_commands(message.chat.id)
+    if bare in custom:
+        await message.answer(custom[bare], disable_web_page_preview=True)
+        return
+    if text.startswith("/"):
         return
     for pattern, handler in _RU_COMMANDS:
         if pattern.match(text):
@@ -1667,6 +1885,8 @@ BOT_COMMANDS = [
     BotCommand(command="setrules", description="Задать правила (админ)"),
     BotCommand(command="setlog", description="Привязать журнал действий"),
     BotCommand(command="adban", description="Автобан за рекламу: on/off"),
+    BotCommand(command="wordfilter", description="Фильтр слов: /wordfilter add <слово>"),
+    BotCommand(command="ccmd", description="Кастомные команды чата"),
     BotCommand(command="chats", description="Мои чаты (консоль владельца)"),
     BotCommand(command="kickchat", description="Выгнать бота из чата: /kickchat <id>"),
     BotCommand(command="announce", description="Рассылка объявления"),
