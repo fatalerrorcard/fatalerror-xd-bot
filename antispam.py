@@ -6,10 +6,11 @@ import re
 import time
 from collections import defaultdict
 
-from aiogram import Bot, Router, types
+from aiogram import BaseMiddleware, Bot, Router, types
 from aiogram.filters import Command
 
 import settings
+import warns
 from config import config
 from moderation import ban_user, mute_user
 
@@ -177,71 +178,94 @@ def matches_wordfilter(text: str, filter_: dict) -> str | None:
     return None
 
 
-@router.message()
-async def word_filter_check(message: types.Message):
-    """Фильтр слов: если слово в тексте — удалить/варн/мут/бан по настройке чата."""
-    chat = message.chat
-    if chat.type not in ("group", "supergroup"):
-        return
-    user = message.from_user
-    if not user or user.is_bot:
-        return
-    text = (message.text or message.caption or "").strip()
-    if not text:
-        return
-    data = settings.wordfilter(chat.id)
-    if not data["words"]:
-        return
-    word = matches_wordfilter(text, data)
-    if not word:
-        return
+class WordFilterMiddleware(BaseMiddleware):
+    """Фильтр слов (middleware, а не хендлер).
 
-    # Админов и создателей не трогаем
-    try:
-        member = await message.bot.get_chat_member(chat.id, user.id)
-        if member.status in ("administrator", "creator"):
-            return
-    except Exception:  # noqa: BLE001
-        pass
+    Проверка выполняется ДО выбора хендлера: в aiogram 3 на сообщение
+    срабатывает только первый подходящий хендлер, и catch-all хендлеры
+    (ru_command, автосохранение) перехватывали бы текст раньше фильтра.
+    """
 
-    details = f"{user.full_name or '?'}"
-    if user.username:
-        details += f" (@{user.username})"
-    details += f" [id:{user.id}] · слово: «{word}»"
-
-    action = data["action"]
-    if action == "ban":
+    async def __call__(self, handler, event: types.Message, data: dict):
+        bot = data.get("bot") or getattr(event, "bot", None)
+        if bot is None:
+            return await handler(event, data)
         try:
-            await ban_user(message.bot, chat.id, user.id)
-            await message.answer(f"Система: запрещённое слово. {details} забанен.")
-        except Exception as e:  # noqa: BLE001
-            await message.answer(f"Не удалось забанить: {e}")
-    elif action == "mute":
-        try:
-            await mute_user(message.bot, chat.id, user.id, 60)
-            await message.answer(f"Система: запрещённое слово. {details} в муте 60 мин.")
-        except Exception as e:  # noqa: BLE001
-            await message.answer(f"Не удалось замутить: {e}")
-    elif action == "warn":
-        try:
-            warns.add_warn(chat.id, user.id, 3600, user.full_name or str(user.id))
-            await message.answer(f"Система: предупреждение за слово. {details}")
-        except Exception as e:  # noqa: BLE001
-            await message.answer(f"Не удалось выдать варн: {e}")
-    else:  # delete
-        try:
-            await message.delete()
-        except Exception as e:  # noqa: BLE001
-            await message.answer(f"Не удалось удалить: {e}")
+            matched = await self._check(bot, event)
+        except Exception:  # noqa: BLE001
+            matched = False
+        if matched:
+            # Сообщение нарушило фильтр: не передаём его дальше хендлерам
+            # (удалённый спам не должен триггерить команды/ответы бота).
+            return None
+        return await handler(event, data)
 
-    try:
-        import actionlog
+    @staticmethod
+    async def _check(bot: Bot, message: types.Message) -> bool:
+        """True, если сообщение нарушило фильтр (действие выполнено)."""
+        chat = message.chat
+        if chat.type not in ("group", "supergroup"):
+            return False
+        user = message.from_user
+        if not user or user.is_bot:
+            return False
+        text = (message.text or message.caption or "").strip()
+        if not text:
+            return False
+        data = settings.wordfilter(chat.id)
+        if not data["words"]:
+            return False
+        word = matches_wordfilter(text, data)
+        if not word:
+            return False
 
-        await actionlog.log_action(
-            message.bot,
-            chat.id,
-            f"ФИЛЬТР ({action.upper()})",
-            details,
-        )
-    except Exception:  # noqa: BLE001
-        pass
+        # Админов и создателей не трогаем
+        try:
+            member = await bot.get_chat_member(chat.id, user.id)
+            if member.status in ("administrator", "creator"):
+                return False
+        except Exception:  # noqa: BLE001
+            pass
+
+        details = f"{user.full_name or '?'}"
+        if user.username:
+            details += f" (@{user.username})"
+        details += f" [id:{user.id}] · слово: «{word}»"
+
+        action = data["action"]
+        if action == "ban":
+            try:
+                await ban_user(bot, chat.id, user.id)
+                await bot.send_message(chat.id, f"Система: запрещённое слово. {details} забанен.")
+            except Exception as e:  # noqa: BLE001
+                await bot.send_message(chat.id, f"Не удалось забанить: {e}")
+        elif action == "mute":
+            try:
+                await mute_user(bot, chat.id, user.id, 60)
+                await bot.send_message(chat.id, f"Система: запрещённое слово. {details} в муте 60 мин.")
+            except Exception as e:  # noqa: BLE001
+                await bot.send_message(chat.id, f"Не удалось замутить: {e}")
+        elif action == "warn":
+            try:
+                warns.add_warn(chat.id, user.id, 3600, user.full_name or str(user.id))
+                await bot.send_message(chat.id, f"Система: предупреждение за слово. {details}")
+            except Exception as e:  # noqa: BLE001
+                await bot.send_message(chat.id, f"Не удалось выдать варн: {e}")
+        else:  # delete
+            try:
+                await bot.delete_message(chat.id, message.message_id)
+            except Exception as e:  # noqa: BLE001
+                await bot.send_message(chat.id, f"Не удалось удалить: {e}")
+
+        try:
+            import actionlog
+
+            await actionlog.log_action(
+                bot,
+                chat.id,
+                f"ФИЛЬТР ({action.upper()})",
+                details,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        return True
