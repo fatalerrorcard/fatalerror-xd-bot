@@ -20,10 +20,14 @@ import actionlog
 import actions
 import antispam
 import chatbook
+import games
+import music
+import newyear
 import ranks
 import reputation
 import settings
 import stats
+import subscription
 import warns
 from config import config
 from moderation import (
@@ -850,6 +854,7 @@ async def cmd_info(message: Message):
         f"ID: {user.id}",
         "",
         f"Ранг: {ranks.rank_title(rank) if rank else '—'}",
+        f"VIP: {'⭐ активна' if subscription.is_vip(user.id) else '—'}",
         f"Варны: {len(active)}/{config.warn_limit}{next_left}",
         f"Сообщений: {summary['total']} (день {summary['day']}, неделя {summary['week']})",
         rep_line,
@@ -1144,7 +1149,7 @@ async def _give_rep(message: Message, delta: int) -> None:
         message.chat.id,
         message.from_user.id,
         target.id,
-        delta,
+        subscription.effective_rep_delta(target.id, delta),
         config.rep_daily_limit,
         target.full_name or "",
         target.username or "",
@@ -1152,9 +1157,11 @@ async def _give_rep(message: Message, delta: int) -> None:
     if not ok:
         return await message.reply(err)
 
+    # Бейдж VIP у цели (репутация ×2)
+    vip_note = " ⭐×2" if subscription.is_vip(target.id) else ""
     sign = "+" if delta > 0 else ""
     await message.reply(
-        f"{sign}{delta} → {_member_name(target)} · репутация {value:+d}"
+        f"{sign}{delta} → {_member_name(target)}{vip_note} · репутация {value:+d}"
     )
 
 
@@ -1207,7 +1214,8 @@ async def cmd_reptop(message: Message):
             if row["username"]
             else (row["name"] or row["id"])
         )
-        lines.append(f"{i}. {who} — {row['score']:+d}")
+        vip = " ⭐" if subscription.is_vip(int(row["id"])) else ""
+        lines.append(f"{i}. {who}{vip} — {row['score']:+d}")
     await message.reply("\n".join(lines))
 
 
@@ -1824,6 +1832,14 @@ _RU_COMMANDS: list[tuple[re.Pattern[str], object]] = [
         re.compile(r"^(объявление|рассылка|announce)(\s+.+)?$", re.I),
         cmd_announce,
     ),
+    (
+        re.compile(r"^(подписка|вип|vip|sub)(\s+.+)?$", re.I),
+        subscription.cmd_sub,
+    ),
+    (
+        re.compile(r"^(мой статус|статус|status)$", re.I),
+        subscription.cmd_status,
+    ),
     (re.compile(r"^(помощь|команды|справка|help)$", re.I), cmd_start),
 ]
 
@@ -1890,6 +1906,8 @@ BOT_COMMANDS = [
     BotCommand(command="chats", description="Мои чаты (консоль владельца)"),
     BotCommand(command="kickchat", description="Выгнать бота из чата: /kickchat <id>"),
     BotCommand(command="announce", description="Рассылка объявления"),
+    BotCommand(command="sub", description="VIP-подписка за звёзды"),
+    BotCommand(command="status", description="Мой VIP-статус"),
     BotCommand(command="id", description="Мой ID и ID чата"),
 ]
 
@@ -1905,6 +1923,10 @@ async def main():
     dp.include_router(actions.router)
     dp.include_router(router)
     dp.include_router(antispam.router)
+    dp.include_router(games.router)
+    dp.include_router(newyear.router)
+    dp.include_router(music.router)
+    dp.include_router(subscription.router)
     await bot.delete_webhook(drop_pending_updates=True)
     try:
         await bot.set_my_commands(BOT_COMMANDS)
