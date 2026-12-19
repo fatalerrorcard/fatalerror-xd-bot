@@ -1921,12 +1921,12 @@ async def main():
 
     dp.include_router(stats.router)
     dp.include_router(actions.router)
-    dp.include_router(router)
-    dp.include_router(antispam.router)
     dp.include_router(games.router)
     dp.include_router(newyear.router)
     dp.include_router(music.router)
     dp.include_router(subscription.router)
+    dp.include_router(router)
+    dp.include_router(antispam.router)
     await bot.delete_webhook(drop_pending_updates=True)
     try:
         await bot.set_my_commands(BOT_COMMANDS)
