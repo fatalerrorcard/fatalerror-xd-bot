@@ -84,6 +84,12 @@ class Config:
     # Директория для сохранения файлов на диск (копия вместо пересылки)
     save_to_disk: str = os.getenv("SAVE_TO_DISK", "")
 
+    # ===== VIP-подписка =====
+    # Аккаунт, которому дарят подарок для ручной активации VIP (без @)
+    vip_gift_username: str = os.getenv("VIP_GIFT_USERNAME", "zfnugrxx").strip().lstrip("@")
+    # Стоимость подарка в звёздах (как цена VIP на 30 дней)
+    vip_gift_stars: int = int(os.getenv("VIP_GIFT_STARS", "100"))
+
     # Каталог состояния (ranks.json, warns.json, stats.json, settings.json).
     # STATE_DIR — если задан (volume на хостинге). Иначе берём DATA_DIR:
     # Bothost задаёт DATA_DIR=/app/data как место для постоянных данных.
