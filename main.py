@@ -1840,6 +1840,14 @@ _RU_COMMANDS: list[tuple[re.Pattern[str], object]] = [
         re.compile(r"^(мой статус|статус|status)$", re.I),
         subscription.cmd_status,
     ),
+    (
+        re.compile(r"^(активировать|activate)(\s+.+)?$", re.I),
+        subscription.cmd_activate,
+    ),
+    (
+        re.compile(r"^(ключ|ключи|key|keys)(\s+.*)?$", re.I),
+        subscription.cmd_key,
+    ),
     (re.compile(r"^(помощь|команды|справка|help)$", re.I), cmd_start),
 ]
 
@@ -1908,6 +1916,8 @@ BOT_COMMANDS = [
     BotCommand(command="announce", description="Рассылка объявления"),
     BotCommand(command="sub", description="VIP-подписка за звёзды"),
     BotCommand(command="status", description="Мой VIP-статус"),
+    BotCommand(command="activate", description="Активировать VIP-ключ"),
+    BotCommand(command="keys", description="Ключи VIP (владелец)"),
     BotCommand(command="id", description="Мой ID и ID чата"),
 ]
 
