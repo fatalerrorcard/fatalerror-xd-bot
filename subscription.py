@@ -1,22 +1,20 @@
-"""Платная VIP-подписка за Telegram Stars.
+"""Платная VIP-подписка.
 
-Оплата проходит через Telegram Stars (currency="XTR"), без карт и
-настроек платёжного провайдера. Звёзды автоматически зачисляются на
-баланс бота (владельцу). Подписка действует глобально по user_id —
+Оплата — только подарком: пользователь дарит подарок стоимостью 100 ⭐
+аккаунту @zfnugrxx (это VIP на 1 месяц), после чего владелец бота выдаёт
+ему одноразовый ключ активации. Подписка действует глобально по user_id —
 во всех чатах, где есть бот.
 
-Тарифы (звёзды):
+Тарифы (для ключей):
   VIP тест 1 день — 3 ⭐
-  VIP 30 дней   — 100 ⭐
-  VIP 90 дней   — 250 ⭐
-  VIP навсегда  — 1000 ⭐
-
-Выдача подписки происходит в обработчике successful_payment —
-Telegram подтверждает оплату, подделать её нельзя.
+  VIP на 1 месяц  — 100 ⭐
+  VIP 90 дней     — 250 ⭐
+  VIP навсегда    — 1000 ⭐
 """
 
 from __future__ import annotations
 
+import re
 import secrets
 import time
 from datetime import datetime, timedelta
@@ -25,11 +23,10 @@ from aiogram import F, Router, types
 from aiogram.filters import Command
 from aiogram.types import (
     CallbackQuery,
+    ForceReply,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
-    LabeledPrice,
     Message,
-    PreCheckoutQuery,
 )
 
 import storage
@@ -39,13 +36,10 @@ router = Router(name="subscription")
 
 _FILE = "subscriptions.json"
 
-# Код валюты Telegram Stars
-STAR_CURRENCY = "XTR"
-
 # Тарифы: ключ -> (название, дней, цена в звёздах)
 PLANS: dict[str, dict] = {
     "day": {"title": "VIP тест · 1 день", "days": 1, "price": 3},
-    "month": {"title": "VIP на 30 дней", "days": 30, "price": 100},
+    "month": {"title": "VIP на 1 месяц", "days": 30, "price": 100},
     "quarter": {"title": "VIP на 90 дней", "days": 90, "price": 250},
     "forever": {"title": "VIP навсегда", "days": None, "price": 1000},
 }
@@ -271,10 +265,11 @@ def _gift_text() -> str:
     return (
         "🎁 Активация VIP подарком\n\n"
         f"Подарите подарок стоимостью {stars} ⭐ аккаунту @{acc} — "
-        "после этого получите ключ активации у владельца бота.\n"
-        f"VIP на 30 дней · {PLANS['month']['price']} ⭐\n\n"
-        "Как активировать ключ: отправь команду\n"
-        "/активировать VIP-XXXX-XXXX"
+        "это VIP-подписка на 1 месяц (30 дней).\n"
+        "После подарка получите ключ активации у владельца бота.\n\n"
+        "Как активировать ключ:\n"
+        "• нажмите кнопку «🔑 Активировать ключ» ниже\n"
+        "• или отправьте: /активировать VIP-XXXX-XXXX"
     )
 
 
@@ -305,26 +300,26 @@ def _keys_admin_text() -> str:
 
 
 def _plans_keyboard(user_id: int) -> InlineKeyboardMarkup:
-    rows = []
-    for key, p in PLANS.items():
-        rows.append([
+    rows = [
+        [
             InlineKeyboardButton(
-                text=f"{p['title']} — {p['price']} ⭐",
-                callback_data=f"sub:{key}",
+                text=f"🎁 VIP на 1 месяц — подарок {config.vip_gift_stars} ⭐",
+                callback_data="sub:gift",
             )
-        ])
-    rows.append([
-        InlineKeyboardButton(
-            text=f"🎁 Подарок {config.vip_gift_stars} ⭐ → ключ",
-            callback_data="sub:gift",
-        )
-    ])
-    rows.append([
-        InlineKeyboardButton(
-            text="Статус",
-            callback_data="sub:status",
-        )
-    ])
+        ],
+        [
+            InlineKeyboardButton(
+                text="🔑 Активировать ключ",
+                callback_data="sub:activate",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="Статус",
+                callback_data="sub:status",
+            )
+        ],
+    ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -333,15 +328,16 @@ def _status_text(user_id: int) -> str:
     if not vip:
         return (
             "У вас нет VIP-подписки.\n\n"
-            "Оформите её за Telegram Stars — звёзды придут владельцу бота, "
-            "а вам откроются бонусы:\n"
+            "VIP на 1 месяц даёт бонусы:\n"
             "• ⭐ VIP-метка рядом с именем в чатах\n"
             "• Репутация ×2 (плюсы/минусы считаются двойными)\n"
             "• Бонусы в играх и особые предсказания\n"
             "• Эксклюзивная команда /статус\n\n"
-            "🎁 Или активируйте VIP подарком: подарите подарок стоимостью "
-            f"{config.vip_gift_stars} ⭐ аккаунту @{config.vip_gift_username} "
-            "и получите ключ активации."
+            "🎁 Оформление только подарком: подарите подарок стоимостью "
+            f"{config.vip_gift_stars} ⭐ аккаунту @{config.vip_gift_username} — "
+            "это VIP на 1 месяц (30 дней).\n"
+            "Затем получите ключ активации у владельца бота — и нажмите "
+            "«🔑 Активировать ключ» или введите /активировать КОД."
         )
     left = days_left(user_id)
     days_part = "навсегда" if left is None else f"{left} дн."
@@ -466,63 +462,45 @@ async def on_sub_cb(cb: CallbackQuery):
         return await cb.answer()
 
     if action == "gift":
-        await cb.message.answer(_gift_text())
+        await cb.message.answer(
+            _gift_text(), reply_markup=_plans_keyboard(cb.from_user.id)
+        )
         return await cb.answer()
 
-    plan = action
-    if plan not in PLANS:
-        return await cb.answer("Такого тарифа нет.", show_alert=True)
+    if action == "activate":
+        await cb.message.answer(
+            "🔑 Активация ключа\n\n"
+            "Отправьте ключ сообщением (например, VIP-XXXX-XXXX) "
+            "или командой: /активировать VIP-XXXX-XXXX",
+            reply_markup=ForceReply(
+                selective=True, input_field_placeholder="VIP-XXXX-XXXX"
+            ),
+        )
+        return await cb.answer()
 
-    p = PLANS[plan]
-    # Инвойс на Telegram Stars
-    await cb.message.answer_invoice(
-        title=p["title"],
-        description=(
-            "VIP-подписка бота. Звёзды приходят владельцу бота.\n"
-            "Бонусы: VIP-метка, репутация ×2, бонусы в играх."
-        ),
-        payload=f"vip:{plan}:{cb.from_user.id}",
-        currency=STAR_CURRENCY,
-        prices=[LabeledPrice(label=p["title"], amount=p["price"])],
-        provider_token="",  # для Stars токен не нужен
+    # Старые кнопки оплаты звёздами из ранее отправленных сообщений
+    return await cb.answer(
+        "Оплата звёздами отключена. VIP оформляется подарком — "
+        "нажмите «🎁 VIP на 1 месяц».",
+        show_alert=True,
     )
-    return await cb.answer()
 
 
-# ---------- Оплата ----------
+# ---------- Ввод ключа сообщением ----------
+
+_KEY_TEXT_RE = re.compile(r"^VIP[-\s]?[A-Z0-9]{4}[-\s]?[A-Z0-9]{4}$", re.I)
 
 
-@router.pre_checkout_query()
-async def on_pre_checkout(q: PreCheckoutQuery):
-    # Подтверждаем любую оплату: Telegram уже проверил платёж.
-    # Звёзды автоматически зачисляются на баланс бота (владельцу).
-    try:
-        await q.answer(ok=True)
-    except Exception:  # noqa: BLE001
-        pass
+def _is_key_text(message: Message) -> bool:
+    return bool(message.text and _KEY_TEXT_RE.match(message.text.strip()))
 
 
-@router.message(F.successful_payment)
-async def on_successful_payment(message: Message):
-    """Выдаём подписку после подтверждённой оплаты."""
-    payment = message.successful_payment
-    if not payment:
+@router.message(_is_key_text)
+async def on_key_text(message: Message):
+    if not message.from_user or not message.text:
         return
-
-    payload = payment.invoice_payload or ""
-    if payload.startswith("vip:"):
-        parts = payload.split(":")
-        if len(parts) >= 3:
-            plan = parts[1]
-            user_id = int(parts[2])
-            _activate(user_id, plan)
-            await message.answer(
-                f"✅ Оплата получена! {plan_title(plan)} активирована."
-                "\nСпасибо за поддержку бота! ⭐"
-            )
-            return
-
-    await message.answer("✅ Оплата получена. Спасибо!")
+    ok, text = activate_key(message.from_user.id, message.text)
+    await message.reply(text)
 
 
 # ---------- Бонусы (для других модулей) ----------
