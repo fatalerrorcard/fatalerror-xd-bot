@@ -17,6 +17,8 @@ from aiogram.types import Message
 import chatbook
 import storage
 
+import subscription
+
 router = Router(name="stats")
 
 _FILE = "stats.json"
@@ -187,6 +189,17 @@ def _display(row: dict) -> str:
     return who
 
 
+def _display_vip(row: dict) -> str:
+    """Имя с VIP-бейджем, если у пользователя активна подписка."""
+    who = _display(row)
+    try:
+        if subscription.is_vip(int(row["id"])):
+            who += " ⭐"
+    except Exception:  # noqa: BLE001
+        pass
+    return who
+
+
 _PERIOD_ALIASES = {
     "": "all",
     "все": "all",
@@ -233,7 +246,7 @@ async def cmd_top(message: Message):
 
     lines = [f"Топ {_PERIOD_TITLE[period]}:"]
     for i, row in enumerate(rows, start=1):
-        lines.append(f"{i}. {_display(row)} — {row['count']}")
+        lines.append(f"{i}. {_display_vip(row)} — {row['count']}")
     await message.reply("\n".join(lines))
 
 
