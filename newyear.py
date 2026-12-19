@@ -8,6 +8,8 @@ from aiogram import Router, types
 from aiogram.filters import Command
 from aiogram.types import Message
 
+import snowflakes
+
 router = Router(name="newyear")
 
 # Адвент: по одному «окошку» на каждый день декабря (1–31).
@@ -62,8 +64,23 @@ async def cmd_advent(message: Message):
         import random
 
         box = ADVENT[random.choice(list(ADVENT.keys()))]
+    note = ""
+    user = message.from_user
+    if user:
+        ok, total = snowflakes.claim_daily(
+            message.chat.id,
+            user.id,
+            "advent",
+            1,
+            user.full_name or "",
+            user.username or "",
+        )
+        if ok:
+            note = f"\n\n❄️ +1 снежинка! Всего: {total}"
+        else:
+            note = "\n\nСнежинка за сегодняшнее окошко уже получена."
     await message.reply(
-        f"🎄 Адвент-календарь • {today.day} декабря\n\n{box}"
+        f"🎄 Адвент-календарь • {today.day} декабря\n\n{box}{note}"
     )
 
 
