@@ -23,6 +23,7 @@ import chatbook
 import games
 import music
 import newyear
+import newyear_event
 import ranks
 import reputation
 import settings
@@ -321,6 +322,16 @@ def help_text() -> str:
         "  /watch — добавить чат в автосохранение\n"
         "  /unwatch — убрать чат\n"
         "  /watchlist — список отслеживаемых чатов\n"
+        "\n"
+        "НОВОГОДНИЙ ИВЕНТ:\n"
+        "  ивент — меню ивента: колесо, загадки, адвент, письмо\n"
+        "  снежинки — мои снежинки и топ чата\n"
+        "  снежок (ответом) — кинуть снежок участнику\n"
+        "  загадки — 5 новогодних вопросов с вариантами\n"
+        "  письмо <желание> — письмо Деду Морозу\n"
+        "  /advent — адвент-календарь (декабрь, +1 ❄️ в день)\n"
+        "  /countdown — таймер до Нового года\n"
+        "  /крестики, /число, /викторина, /предсказание, /музыка\n"
         "\n"
         "ПРОЧЕЕ:\n"
         "  инфо — карточка участника (ответом или ID)\n"
@@ -1858,6 +1869,26 @@ _RU_COMMANDS: list[tuple[re.Pattern[str], object]] = [
         re.compile(r"^(ключ|ключи|key|keys)(\s+.*)?$", re.I),
         subscription.cmd_key,
     ),
+    (
+        re.compile(r"^(ивент|новый год|новогодний ивент|новыйгод|event)(\s+.+)?$", re.I),
+        newyear_event.cmd_event,
+    ),
+    (
+        re.compile(r"^(снежок|snowball)$", re.I),
+        newyear_event.cmd_snowball,
+    ),
+    (
+        re.compile(r"^(снежинки|мои снежинки|топ снежинок|snowflakes)$", re.I),
+        newyear_event.cmd_snowflakes,
+    ),
+    (
+        re.compile(r"^(загадки|riddles)$", re.I),
+        newyear_event.cmd_riddles,
+    ),
+    (
+        re.compile(r"^(письмо|letter)(\s+.+)?$", re.I),
+        newyear_event.cmd_letter,
+    ),
     (re.compile(r"^(помощь|команды|справка|help)$", re.I), cmd_start),
 ]
 
@@ -1928,6 +1959,7 @@ BOT_COMMANDS = [
     BotCommand(command="status", description="Мой VIP-статус"),
     BotCommand(command="activate", description="Активировать VIP-ключ"),
     BotCommand(command="keys", description="Ключи VIP (владелец)"),
+    BotCommand(command="event", description="Новогодний ивент: игры и снежинки"),
     BotCommand(command="id", description="Мой ID и ID чата"),
 ]
 
@@ -1944,6 +1976,7 @@ async def main():
     dp.include_router(games.router)
     dp.include_router(newyear.router)
     dp.include_router(music.router)
+    dp.include_router(newyear_event.router)
     dp.include_router(subscription.router)
     dp.include_router(router)
     dp.include_router(antispam.router)
