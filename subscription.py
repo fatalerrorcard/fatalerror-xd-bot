@@ -16,6 +16,7 @@ Telegram подтверждает оплату, подделать её нель
 
 from __future__ import annotations
 
+import secrets
 import time
 from datetime import datetime, timedelta
 
@@ -31,6 +32,7 @@ from aiogram.types import (
 )
 
 import storage
+from config import config
 
 router = Router(name="subscription")
 
@@ -99,6 +101,9 @@ def _activate(user_id: int, plan: str) -> None:
         rec["plan"] = "forever"
         rec["purchased_at"] = int(time.time())
     else:
+        if rec.get("forever"):
+            # уже навсегда — не понижаем подписку
+            return
         # продление: добавляем дни к текущей подписке (или от текущего момента)
         old = rec.get("until")
         base = old if isinstance(old, (int, float)) and old > time.time() else time.time()
@@ -118,6 +123,172 @@ def vip_badge(user_id: int) -> str:
     return "⭐ VIP" if is_vip(user_id) else ""
 
 
+# ---------- Ключи активации ----------
+
+_KEYS_FILE = "vip_keys.json"
+_KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+_PLAN_ALIASES = {
+    "месяц": "month",
+    "30": "month",
+    "30д": "month",
+    "30дней": "month",
+    "30 дней": "month",
+    "квартал": "quarter",
+    "90": "quarter",
+    "90д": "quarter",
+    "3мес": "quarter",
+    "3месяца": "quarter",
+    "3 месяца": "quarter",
+    "навсегда": "forever",
+    "вечно": "forever",
+}
+
+
+def _norm_plan(raw: str) -> str:
+    key = (raw or "").strip().lower()
+    if key in PLANS:
+        return key
+    return _PLAN_ALIASES.get(key, "")
+
+
+def _load_keys() -> dict:
+    data = storage.load(_KEYS_FILE, {})
+    return data if isinstance(data, dict) else {}
+
+
+def _save_keys(data: dict) -> None:
+    storage.save(_KEYS_FILE, data)
+
+
+def _new_key_code() -> str:
+    body = "".join(secrets.choice(_KEY_ALPHABET) for _ in range(8))
+    return f"VIP-{body[:4]}-{body[4:]}"
+
+
+def create_key(plan: str = "month", created_by: int | None = None) -> str:
+    """Создаёт одноразовый ключ активации VIP. Возвращает код."""
+    plan = plan if plan in PLANS else "month"
+    data = _load_keys()
+    code = _new_key_code()
+    while code in data:
+        code = _new_key_code()
+    data[code] = {
+        "plan": plan,
+        "created_by": created_by,
+        "created_at": int(time.time()),
+        "used_by": None,
+        "used_at": None,
+    }
+    _save_keys(data)
+    return code
+
+
+def _find_key(data: dict, code: str) -> str | None:
+    code = (code or "").strip().upper().replace(" ", "")
+    if not code:
+        return None
+    if code in data:
+        return code
+    compact = code.replace("-", "")
+    for k in data:
+        if k.replace("-", "") == compact:
+            return k
+    return None
+
+
+def activate_key(user_id: int, code: str) -> tuple[bool, str]:
+    """Активирует VIP по ключу. Возвращает (успех, текст ответа)."""
+    data = _load_keys()
+    found = _find_key(data, code)
+    if found is None:
+        return False, "Ключ не найден. Проверь код и попробуй ещё раз."
+    rec = data[found]
+    if not isinstance(rec, dict):
+        return False, "Ключ повреждён."
+    if rec.get("used_by"):
+        return False, "Этот ключ уже использован."
+    plan = rec.get("plan", "month")
+    if plan not in PLANS:
+        plan = "month"
+    _activate(user_id, plan)
+    rec["used_by"] = int(user_id)
+    rec["used_at"] = int(time.time())
+    _save_keys(data)
+    return True, f"✅ Ключ активирован! {plan_title(plan)} теперь активна. ⭐"
+
+
+def revoke_key(code: str) -> bool:
+    data = _load_keys()
+    found = _find_key(data, code)
+    if found is None:
+        return False
+    del data[found]
+    _save_keys(data)
+    return True
+
+
+def list_keys(used: bool = False) -> list[dict]:
+    rows = []
+    for code, rec in _load_keys().items():
+        if not isinstance(rec, dict):
+            continue
+        if bool(rec.get("used_by")) != used:
+            continue
+        rows.append({"code": code, **rec})
+    rows.sort(key=lambda r: r.get("created_at") or 0)
+    return rows
+
+
+def _is_owner(user) -> bool:
+    if user is None:
+        return False
+    try:
+        if int(user.id) in set(config.admin_ids):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    username = (getattr(user, "username", "") or "").lower()
+    owner = (config.owner_username or "").lower()
+    return bool(owner and username == owner)
+
+
+def _gift_text() -> str:
+    acc = config.vip_gift_username or "zfnugrxx"
+    stars = config.vip_gift_stars
+    return (
+        "🎁 Активация VIP подарком\n\n"
+        f"Подарите подарок стоимостью {stars} ⭐ аккаунту @{acc} — "
+        "после этого получите ключ активации у владельца бота.\n"
+        f"VIP на 30 дней · {PLANS['month']['price']} ⭐\n\n"
+        "Как активировать ключ: отправь команду\n"
+        "/активировать VIP-XXXX-XXXX"
+    )
+
+
+def _keys_admin_text() -> str:
+    unused = list_keys(used=False)
+    used = list_keys(used=True)
+    lines = ["🔑 Ключи активации VIP", ""]
+    if unused:
+        lines.append(f"Свободные ({len(unused)}):")
+        for row in unused:
+            created = datetime.fromtimestamp(row.get("created_at") or 0).strftime("%d.%m")
+            lines.append(
+                f"• {row['code']} — {plan_title(row.get('plan', 'month'))} · {created}"
+            )
+    else:
+        lines.append("Свободных ключей нет.")
+    if used:
+        lines.append(f"Использовано: {len(used)}")
+    lines += [
+        "",
+        "Создать: ключ создать [месяц|квартал|навсегда] [кол-во]",
+        "Удалить: ключ удалить КОД",
+    ]
+    return "\n".join(lines)
+
+
 # ---------- Команды ----------
 
 
@@ -130,6 +301,12 @@ def _plans_keyboard(user_id: int) -> InlineKeyboardMarkup:
                 callback_data=f"sub:{key}",
             )
         ])
+    rows.append([
+        InlineKeyboardButton(
+            text=f"🎁 Подарок {config.vip_gift_stars} ⭐ → ключ",
+            callback_data="sub:gift",
+        )
+    ])
     rows.append([
         InlineKeyboardButton(
             text="Статус",
@@ -149,7 +326,10 @@ def _status_text(user_id: int) -> str:
             "• ⭐ VIP-метка рядом с именем в чатах\n"
             "• Репутация ×2 (плюсы/минусы считаются двойными)\n"
             "• Бонусы в играх и особые предсказания\n"
-            "• Эксклюзивная команда /статус"
+            "• Эксклюзивная команда /статус\n\n"
+            "🎁 Или активируйте VIP подарком: подарите подарок стоимостью "
+            f"{config.vip_gift_stars} ⭐ аккаунту @{config.vip_gift_username} "
+            "и получите ключ активации."
         )
     left = days_left(user_id)
     days_part = "навсегда" if left is None else f"{left} дн."
@@ -189,6 +369,80 @@ async def cmd_status(message: Message):
     await message.reply(_status_text(message.from_user.id))
 
 
+@router.message(Command("activate", "активировать"))
+async def cmd_activate(message: Message):
+    if not message.from_user:
+        return
+    parts = (message.text or "").split()
+    code = parts[1] if len(parts) > 1 else ""
+    if not code:
+        return await message.reply(
+            "Формат: /активировать VIP-XXXX-XXXX\n"
+            "Ключ активации выдаёт владелец бота после получения подарка."
+        )
+    ok, text = activate_key(message.from_user.id, code)
+    await message.reply(text)
+
+
+@router.message(Command("key", "keys", "ключ", "ключи"))
+async def cmd_key(message: Message):
+    user = message.from_user
+    if user is None:
+        return
+    parts = (message.text or "").split()
+    args = parts[1:]
+    admin = _is_owner(user)
+
+    if not args:
+        if admin:
+            return await message.reply(_keys_admin_text())
+        return await message.reply(
+            "Чтобы активировать ключ, отправь: /активировать VIP-XXXX-XXXX"
+        )
+
+    sub = args[0].lower()
+
+    if sub in ("новый", "новая", "создать", "new", "create", "gen", "выдать"):
+        if not admin:
+            return await message.reply("Ключи создаёт только владелец бота.")
+        plan = _norm_plan(args[1]) if len(args) > 1 else "month"
+        if not plan:
+            return await message.reply(
+                "Не понял тариф. Доступно: месяц, квартал, навсегда."
+            )
+        count = 1
+        if len(args) > 2 and args[2].isdigit():
+            count = max(1, min(int(args[2]), 20))
+        codes = [create_key(plan, user.id) for _ in range(count)]
+        lines = [f"🔑 Создано ключей: {count} · {plan_title(plan)}"] + codes
+        return await message.reply("\n".join(lines))
+
+    if sub in ("список", "list", "ls"):
+        if not admin:
+            return await message.reply("Список ключей доступен только владельцу бота.")
+        return await message.reply(_keys_admin_text())
+
+    if sub in ("удалить", "del", "delete", "отозвать", "revoke"):
+        if not admin:
+            return await message.reply("Удалять ключи может только владелец бота.")
+        if len(args) < 2:
+            return await message.reply("Формат: ключ удалить VIP-XXXX-XXXX")
+        ok = revoke_key(args[1])
+        return await message.reply("Ключ удалён." if ok else "Ключ не найден.")
+
+    # Иначе пробуем воспринять аргумент как код активации
+    if _find_key(_load_keys(), args[0]) is not None:
+        ok, text = activate_key(user.id, args[0])
+        return await message.reply(text)
+
+    return await message.reply(
+        "Не понял команду.\n"
+        "• ключ создать [месяц|квартал|навсегда] [кол-во]\n"
+        "• ключ список\n"
+        "• ключ удалить КОД"
+    )
+
+
 @router.callback_query(F.data.startswith("sub:"))
 async def on_sub_cb(cb: CallbackQuery):
     if not cb.from_user:
@@ -197,6 +451,10 @@ async def on_sub_cb(cb: CallbackQuery):
 
     if action == "status":
         await cb.message.edit_text(_status_text(cb.from_user.id))
+        return await cb.answer()
+
+    if action == "gift":
+        await cb.message.answer(_gift_text())
         return await cb.answer()
 
     plan = action
