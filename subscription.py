@@ -6,6 +6,7 @@
 во всех чатах, где есть бот.
 
 Тарифы (звёзды):
+  VIP тест 1 день — 3 ⭐
   VIP 30 дней   — 100 ⭐
   VIP 90 дней   — 250 ⭐
   VIP навсегда  — 1000 ⭐
@@ -43,6 +44,7 @@ STAR_CURRENCY = "XTR"
 
 # Тарифы: ключ -> (название, дней, цена в звёздах)
 PLANS: dict[str, dict] = {
+    "day": {"title": "VIP тест · 1 день", "days": 1, "price": 3},
     "month": {"title": "VIP на 30 дней", "days": 30, "price": 100},
     "quarter": {"title": "VIP на 90 дней", "days": 90, "price": 250},
     "forever": {"title": "VIP навсегда", "days": None, "price": 1000},
@@ -85,7 +87,9 @@ def days_left(user_id: int) -> int | None:
     if rec.get("forever"):
         return None
     until = rec.get("until", 0)
-    return max(int((until - time.time()) // 86400), 0)
+    left = until - time.time()
+    # округляем вверх: только что купленный «1 день» показывает 1, а не 0
+    return max(int((left + 86399) // 86400), 0)
 
 
 def _activate(user_id: int, plan: str) -> None:
@@ -129,6 +133,14 @@ _KEYS_FILE = "vip_keys.json"
 _KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 _PLAN_ALIASES = {
+    "тест": "day",
+    "тестовая": "day",
+    "1": "day",
+    "1д": "day",
+    "1день": "day",
+    "1 день": "day",
+    "день": "day",
+    "test": "day",
     "месяц": "month",
     "30": "month",
     "30д": "month",
