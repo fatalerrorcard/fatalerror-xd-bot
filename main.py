@@ -281,7 +281,17 @@ def help_text() -> str:
         "  + / - (ответом) — плюс или минус участнику\n"
         "  реп — репутация участника (ответом) или своя\n"
         "  топ репутации — рейтинг чата\n"
-        f"      лимит оценок: {config.rep_daily_limit} в сутки\n"
+        f"  лимит оценок: {config.rep_daily_limit} в сутки\n"
+        "\n"
+        "VIP-ПОДПИСКА (на 1 месяц):\n"
+        "  подписка — оформить VIP подарком и открыть меню\n"
+        "  статус — остаток дней и бонусы\n"
+        "  активировать <код> — активировать ключ VIP\n"
+        "  🔑 Кнопка «Активировать ключ» — в меню «подписка»\n"
+        "  Бонусы: ⭐ VIP-метка, репутация ×2, бонусы в играх и предсказания\n"
+        f"  Оплата подарком: подари подарок стоимостью {config.vip_gift_stars} ⭐\n"
+        f"  аккаунту @{config.vip_gift_username} — это VIP на 1 месяц.\n"
+        "  Затем получи ключ активации у владельца бота и активируй его.\n"
         "\n"
         "АВТОБАН ЗА РЕКЛАМУ:\n"
         "  автобан вкл / автобан выкл — защита от рекламных ссылок\n"
@@ -1914,7 +1924,7 @@ BOT_COMMANDS = [
     BotCommand(command="chats", description="Мои чаты (консоль владельца)"),
     BotCommand(command="kickchat", description="Выгнать бота из чата: /kickchat <id>"),
     BotCommand(command="announce", description="Рассылка объявления"),
-    BotCommand(command="sub", description="VIP-подписка за звёзды"),
+    BotCommand(command="sub", description="VIP-подписка на 1 месяц (подарком)"),
     BotCommand(command="status", description="Мой VIP-статус"),
     BotCommand(command="activate", description="Активировать VIP-ключ"),
     BotCommand(command="keys", description="Ключи VIP (владелец)"),
