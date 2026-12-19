@@ -14,6 +14,7 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
 import subscription
+import snowflakes
 
 router = Router(name="games")
 
@@ -122,7 +123,19 @@ async def on_ttt(cb: CallbackQuery):
     board[cell] = 1  # X пользователя
     if _ttt_wins(board):
         st["score_user"] += 1
-        msg = f"Ты выиграл! 🎄 Счёт: ты {st['score_user']} — бот {st['score_bot']}"
+        note = ""
+        if cb.from_user:
+            ok, _ = snowflakes.claim_daily(
+                chat_id,
+                cb.from_user.id,
+                "ttt",
+                1,
+                cb.from_user.full_name or "",
+                cb.from_user.username or "",
+            )
+            if ok:
+                note = "\n❄️ +1 снежинка за победу!"
+        msg = f"Ты выиграл! 🎄 Счёт: ты {st['score_user']} — бот {st['score_bot']}{note}"
         await cb.message.edit_text(
             msg + "\n" + _ttt_board_text(board)
         )
@@ -212,9 +225,23 @@ async def cmd_bet(message: Message):
         return await message.reply("Меньше.")
     tried = st["tries"]
     del _guess[key]
+    note = ""
+    if message.from_user:
+        ok, total = snowflakes.claim_daily(
+            message.chat.id,
+            message.from_user.id,
+            "guess",
+            1,
+            message.from_user.full_name or "",
+            message.from_user.username or "",
+        )
+        if ok:
+            note = f"\n❄️ +1 снежинка! Всего: {total}"
+        else:
+            note = "\n❄️ Снежинка за «угадай число» сегодня уже получена."
     await message.reply(
         f"Правильно! Число было {st['secret']}. "
-        f"Угадал за {tried} попыток. 🎄"
+        f"Угадал за {tried} попыток. 🎄{note}"
     )
 
 
@@ -305,8 +332,22 @@ async def on_quiz(cb: CallbackQuery):
         score = st["score"]
         del _quiz[(chat_id, user_id)]
         verdict = "отлично! 🎄" if score >= 4 else "неплохо 😄" if score >= 2 else "повезёт в следующем году 🙂"
+        note = ""
+        if score > 0:
+            ok, total = snowflakes.claim_daily(
+                chat_id,
+                user_id,
+                "quiz",
+                score,
+                cb.from_user.full_name or "",
+                cb.from_user.username or "",
+            )
+            if ok:
+                note = f"\n❄️ +{score} снежинок! Всего: {total}"
+            else:
+                note = "\n❄️ Снежинки за викторину сегодня уже получены."
         return await cb.message.edit_text(
-            f"Викторина окончена! Твой результат: {score}/5 — {verdict}"
+            f"Викторина окончена! Твой результат: {score}/5 — {verdict}{note}"
         )
 
     nq = QUIZ[st["idx"]]
