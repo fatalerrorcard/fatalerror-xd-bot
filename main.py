@@ -284,15 +284,20 @@ def help_text() -> str:
         "  топ репутации — рейтинг чата\n"
         f"  лимит оценок: {config.rep_daily_limit} в сутки\n"
         "\n"
-        "VIP-ПОДПИСКА (на 1 месяц):\n"
-        "  подписка — оформить VIP подарком и открыть меню\n"
+        "VIP-ПОДПИСКА:\n"
+        "  подписка — меню VIP: тарифы за звёзды, ключ, статус\n"
         "  статус — остаток дней и бонусы\n"
         "  активировать <код> — активировать ключ VIP\n"
+        "  ключ создать / ключ список / ключ удалить — ключи (владелец)\n"
         "  🔑 Кнопка «Активировать ключ» — в меню «подписка»\n"
         "  Бонусы: ⭐ VIP-метка, репутация ×2, бонусы в играх и предсказания\n"
-        f"  Оплата подарком: подари подарок стоимостью {config.vip_gift_stars} ⭐\n"
-        f"  аккаунту @{config.vip_gift_username} — это VIP на 1 месяц.\n"
-        "  Затем получи ключ активации у владельца бота и активируй его.\n"
+        f"  Цены: тест 1 день — {subscription.PLANS['day']['price']} ⭐, "
+        f"1 месяц — {subscription.PLANS['month']['price']} ⭐,\n"
+        f"        90 дней — {subscription.PLANS['quarter']['price']} ⭐, "
+        f"навсегда — {subscription.PLANS['forever']['price']} ⭐\n"
+        f"  Подарком: подарок {config.vip_gift_stars} ⭐ аккаунту "
+        f"@{config.vip_gift_username} = VIP на 1 месяц\n"
+        "  Все команды работают и без «/» — просто русским словом.\n"
         "\n"
         "АВТОБАН ЗА РЕКЛАМУ:\n"
         "  автобан вкл / автобан выкл — защита от рекламных ссылок\n"
@@ -1858,7 +1863,7 @@ _RU_COMMANDS: list[tuple[re.Pattern[str], object]] = [
         subscription.cmd_sub,
     ),
     (
-        re.compile(r"^(мой статус|статус|status)$", re.I),
+        re.compile(r"^(мой статус|статус|мой вип|вип статус|status)$", re.I),
         subscription.cmd_status,
     ),
     (
@@ -1888,6 +1893,38 @@ _RU_COMMANDS: list[tuple[re.Pattern[str], object]] = [
     (
         re.compile(r"^(письмо|letter)(\s+.+)?$", re.I),
         newyear_event.cmd_letter,
+    ),
+    (
+        re.compile(r"^(крестики|крестики-нолики|ttt)(\s+.+)?$", re.I),
+        games.cmd_ttt,
+    ),
+    (
+        re.compile(r"^(угадай число|загадай число|число|guess)$", re.I),
+        games.cmd_guess,
+    ),
+    (
+        re.compile(r"^б\s+\d+$", re.I),
+        games.cmd_bet,
+    ),
+    (
+        re.compile(r"^(викторина|quiz)$", re.I),
+        games.cmd_quiz,
+    ),
+    (
+        re.compile(r"^(предсказание|гадание|forecast)$", re.I),
+        games.cmd_forecast,
+    ),
+    (
+        re.compile(r"^(музыка|music)$", re.I),
+        music.cmd_music,
+    ),
+    (
+        re.compile(r"^(адвент|календарь|advent)$", re.I),
+        newyear.cmd_advent,
+    ),
+    (
+        re.compile(r"^(таймер|до нового года|countdown)$", re.I),
+        newyear.cmd_countdown,
     ),
     (re.compile(r"^(помощь|команды|справка|help)$", re.I), cmd_start),
 ]
@@ -1955,7 +1992,7 @@ BOT_COMMANDS = [
     BotCommand(command="chats", description="Мои чаты (консоль владельца)"),
     BotCommand(command="kickchat", description="Выгнать бота из чата: /kickchat <id>"),
     BotCommand(command="announce", description="Рассылка объявления"),
-    BotCommand(command="sub", description="VIP-подписка на 1 месяц (подарком)"),
+    BotCommand(command="sub", description="VIP-подписка: звёзды / подарок"),
     BotCommand(command="status", description="Мой VIP-статус"),
     BotCommand(command="activate", description="Активировать VIP-ключ"),
     BotCommand(command="keys", description="Ключи VIP (владелец)"),
